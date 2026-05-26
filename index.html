@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>班級幸運大抽獎 (智慧名單版)</title>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f0fdf4;
+        }
+
+        /* 3D Flip Card Styles */
+        .perspective-1000 { perspective: 1000px; }
+        .transform-style-3d { transform-style: preserve-3d; }
+        .backface-hidden { backface-visibility: hidden; }
+        .rotate-y-180 { transform: rotateY(180deg); }
+
+        .card-container {
+            transition: transform 0.6s cubic-bezier(0.4, 0.2, 0.2, 1);
+            cursor: pointer;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .card-container:hover {
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            transform: translateY(-4px);
+        }
+
+        .card-container.flipped {
+            transform: rotateY(180deg);
+            cursor: default;
+        }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .student-btn {
+            transition: all 0.2s;
+        }
+        .student-btn:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const IconOption = ({ icon, selected, onClick }) => (
+            <div 
+                onClick={() => onClick(icon)}
+                className={`w-12 h-12 flex items-center justify-center text-2xl rounded-xl cursor-pointer border-2 transition-all ${selected ? 'border-red-500 bg-red-50 shadow-md transform scale-110' : 'border-gray-200 hover:bg-red-50 hover:border-red-300'}`}
+            >
+                {icon}
+            </div>
+        );
+
+        function App() {
+            // --- 狀態管理 ---
+            const [view, setView] = useState('setup'); 
+            const [prizes, setPrizes] = useState([
+                { id: 1, name: "特大紅包", count: 1, icon: "🧧" },
+                { id: 2, name: "金幣一把", count: 2, icon: "🪙" },
+                { id: 3, name: "美味糖果", count: 5, icon: "🍬" }
+            ]);
+            
+            // 學生名單處理
+            const [studentInputText, setStudentInputText] = useState("");
+            const [students, setStudents] = useState([]); // {id, num, name, hasDrawn}
+            
+            // 遊戲資料
+            const [cards, setCards] = useState([]);
+            const [cardBackStyle, setCardBackStyle] = useState("🧧");
+            const [winners, setWinners] = useState([]);
+            
+            // 彈窗與選擇控制
+            const [showModal, setShowModal] = useState(false);
+            const [currentCard, setCurrentCard] = useState(null);
+            const [studentNum, setStudentNum] = useState("");
+            const [studentName, setStudentName] = useState("");
+            const [searchTerm, setSearchTerm] = useState("");
+
+            // --- 邏輯函數 ---
+
+            // 解析貼上的學生名單
+            useEffect(() => {
+                const lines = studentInputText.split('\n');
+                let parsed = [];
+                lines.forEach((line, index) => {
+                    const cleanLine = line.trim();
+                    if (!cleanLine) return;
+                    
+                    // 支援 Excel 貼上 (Tab分隔) 或 空格分隔
+                    const parts = cleanLine.split(/[\t\s]+/);
+                    if (parts.length >= 2) {
+                        parsed.push({ id: index, num: parts[0], name: parts.slice(1).join(' '), hasDrawn: false });
+                    } else {
+                        parsed.push({ id: index, num: (index + 1).toString(), name: parts[0], hasDrawn: false });
+                    }
+                });
+                setStudents(parsed);
+            }, [studentInputText]);
+
+            const updatePrize = (id, field, value) => {
+                setPrizes(prizes.map(p => 
+                    p.id === id ? { ...p, [field]: field === 'count' ? parseInt(value) || 0 : value } : p
+                ));
+            };
+
+            const startGame = () => {
+                let deck = [];
+                prizes.forEach(prize => {
+                    for (let i = 0; i < prize.count; i++) {
+                        deck.push({
+                            uniqueId: Math.random().toString(36).substr(2, 9),
+                            prizeId: prize.id,
+                            name: prize.name,
+                            icon: prize.icon,
+                            isFlipped: false
+                        });
+                    }
+                });
+
+                for (let i = deck.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [deck[i], deck[j]] = [deck[j], deck[i]];
+                }
+
+                setCards(deck);
+                setWinners([]);
+                // 重置學生的抽獎狀態
+                setStudents(students.map(s => ({ ...s, hasDrawn: false })));
+                setView('game');
+            };
+
+            const handleCardClick = (card) => {
+                if (card.isFlipped) return;
+
+                const updatedCards = cards.map(c => 
+                    c.uniqueId === card.uniqueId ? { ...c, isFlipped: true } : c
+                );
+                setCards(updatedCards);
+                
+                setTimeout(() => {
+                    setCurrentCard(card);
+                    setStudentNum("");
+                    setStudentName("");
+                    setSearchTerm("");
+                    setShowModal(true);
+                }, 600);
+            };
+
+            // 快速選取學生
+            const selectStudent = (student) => {
+                setStudentNum(student.num);
+                setStudentName(student.name);
+            };
+
+            const submitWinner = (e) => {
+                e.preventDefault();
+                if (!currentCard || (!studentNum && !studentName)) return;
+
+                const newWinner = {
+                    ...currentCard,
+                    winnerNum: studentNum,
+                    winnerName: studentName,
+                    timestamp: new Date().toLocaleTimeString()
+                };
+
+                setWinners([...winners, newWinner]);
+
+                // 標記該學生已抽過獎 (從快速選單中隱藏)
+                const targetStudent = students.find(s => s.num === studentNum && s.name === studentName);
+                if (targetStudent) {
+                    setStudents(students.map(s => 
+                        s.id === targetStudent.id ? { ...s, hasDrawn: true } : s
+                    ));
+                }
+
+                setShowModal(false);
+                setCurrentCard(null);
+            };
+
+            const exportCSV = () => {
+                let csvContent = "data:text/csv;charset=utf-8,\uFEFF";
+                csvContent += "序號,座號,姓名,獎品名稱,時間\n";
+                winners.forEach((w, index) => {
+                    csvContent += `${index + 1},${w.winnerNum},${w.winnerName},${w.name},${w.timestamp}\n`;
+                });
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute("download", "中獎名單.csv");
+                document.body.appendChild(link);
+                link.click();
+            };
+
+            const totalCards = prizes.reduce((sum, p) => sum + p.count, 0);
+            
+            // 過濾尚未抽獎且符合搜尋條件的學生
+            const availableStudents = useMemo(() => {
+                return students.filter(s => {
+                    if (s.hasDrawn) return false;
+                    if (!searchTerm) return true;
+                    return s.name.includes(searchTerm) || s.num.toString().includes(searchTerm);
+                });
+            }, [students, searchTerm]);
+
+            // --- 畫面渲染 ---
+
+            if (view === 'setup') {
+                return (
+                    <div className="min-h-screen py-8 px-4 max-w-5xl mx-auto bg-red-50/30">
+                        <header className="mb-8 text-center">
+                            <h1 className="text-4xl font-bold text-red-800 mb-2 tracking-wide">🧨 班級新年紅包抽抽樂</h1>
+                            <p className="text-red-600">設定獎項與匯入名單，一鍵生成你的專屬紅包牆！</p>
+                        </header>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {/* 左側：獎項設定 */}
+                            <div className="bg-white rounded-2xl shadow-sm border border-red-100 p-6 flex flex-col">
+                                <div className="flex justify-between items-center mb-4">
+                                    <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                                        <i className="ph-fill ph-gift text-2xl text-red-500"></i> 獎項設定
+                                    </h2>
+                                    <span className="bg-red-100 text-red-800 px-3 py-1 rounded-full text-sm font-bold">
+                                        共 {totalCards} 個紅包
+                                    </span>
+                                </div>
+
+                                <div className="space-y-3 flex-1 overflow-y-auto max-h-[400px] pr-2">
+                                    {prizes.map((prize, index) => (
+                                        <div key={prize.id} className="flex gap-2 items-center bg-gray-50 p-3 rounded-xl border border-gray-200 hover:border-red-300 transition-colors">
+                                            <div className="w-12">
+                                                <input 
+                                                    type="text" 
+                                                    className="w-full bg-white p-2 border border-gray-300 rounded-lg text-center text-xl shadow-sm focus:ring-2 focus:ring-red-400 outline-none"
+                                                    value={prize.icon}
+                                                    onChange={(e) => updatePrize(prize.id, 'icon', e.target.value)}
+                                                    title="輸入 Emoji 或圖片網址"
+                                                />
+                                            </div>
+                                            <div className="flex-1">
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="獎品名稱"
+                                                    className="w-full bg-white p-2 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-red-400 outline-none"
+                                                    value={prize.name}
+                                                    onChange={(e) => updatePrize(prize.id, 'name', e.target.value)}
+                                                />
+                                            </div>
+                                            <div className="w-20 flex items-center gap-1">
+                                                <span className="text-sm text-gray-500">x</span>
+                                                <input 
+                                                    type="number" min="0"
+                                                    className="w-full bg-white p-2 border border-gray-300 rounded-lg text-center shadow-sm focus:ring-2 focus:ring-red-400 outline-none"
+                                                    value={prize.count}
+                                                    onChange={(e) => updatePrize(prize.id, 'count', e.target.value)}
+                                                />
+                                            </div>
+                                            <button 
+                                                onClick={() => setPrizes(prizes.filter(p => p.id !== prize.id))}
+                                                className="text-gray-400 hover:text-red-500 p-2 rounded-lg transition"
+                                            >
+                                                <i className="ph-bold ph-trash text-xl"></i>
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                                <button 
+                                    onClick={() => setPrizes([...prizes, { id: Date.now(), name: "新獎品", count: 1, icon: "🎁" }])}
+                                    className="mt-4 w-full py-3 border-2 border-dashed border-red-300 text-red-500 font-bold rounded-xl hover:border-red-500 hover:text-red-600 hover:bg-red-50 transition flex items-center justify-center gap-2"
+                                >
+                                    <i className="ph-bold ph-plus"></i> 新增獎項
+                                </button>
+                            </div>
+
+                            {/* 右側：名單與卡背 */}
+                            <div className="space-y-6 flex flex-col">
+                                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex-1 flex flex-col">
+                                    <div className="flex justify-between items-center mb-2">
+                                        <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                                            <i className="ph-fill ph-users text-2xl text-blue-500"></i> 匯入學生名單
+                                        </h2>
+                                        <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-bold">
+                                            已讀取 {students.length} 人
+                                        </span>
+                                    </div>
+                                    <p className="text-xs text-gray-500 mb-3">
+                                        從 Excel 複製「座號」與「姓名」欄位直接貼上即可。若未設定也可在抽獎時手動輸入。
+                                    </p>
+                                    <textarea
+                                        className="w-full flex-1 bg-gray-50 p-4 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-400 outline-none resize-none min-h-[150px]"
+                                        placeholder="例如：&#10;1 王小明&#10;2 李大華&#10;3 陳美麗"
+                                        value={studentInputText}
+                                        onChange={(e) => setStudentInputText(e.target.value)}
+                                    ></textarea>
+                                </div>
+
+                                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                                     <h2 className="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+                                        <i className="ph-fill ph-cards text-2xl text-red-500"></i> 選擇紅包樣式
+                                    </h2>
+                                    <div className="flex flex-wrap gap-3">
+                                        {['🧧', '🏮', '🧨', '🐉', '💰', '恭'].map(icon => (
+                                            <IconOption key={icon} icon={icon} selected={cardBackStyle === icon} onClick={setCardBackStyle} />
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 開始按鈕 */}
+                        <div className="mt-10 text-center">
+                            <button 
+                                onClick={startGame}
+                                disabled={totalCards === 0}
+                                className="bg-gradient-to-r from-red-600 to-red-700 hover:from-red-500 hover:to-red-600 text-white font-bold py-4 px-16 rounded-full shadow-xl transform transition hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-2xl flex items-center gap-3 mx-auto"
+                            >
+                                <i className="ph-fill ph-play-circle text-3xl"></i> 產生紅包牆，開始抽獎！
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            // Game View
+            return (
+                <div className="min-h-screen flex flex-col bg-[url('https://www.transparenttextures.com/patterns/stardust.png')] bg-red-900 relative">
+                    {/* 頂部工具列 */}
+                    <div className="bg-white/90 backdrop-blur shadow-sm p-4 flex justify-between items-center sticky top-0 z-10 border-b border-red-200">
+                        <h1 className="text-2xl font-black text-red-700 tracking-wider flex items-center gap-2">
+                            <i className="ph-fill ph-sparkle text-yellow-500"></i> 新年大抽獎
+                        </h1>
+                        <div className="flex gap-3">
+                             <button 
+                                onClick={exportCSV}
+                                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg shadow-md font-bold text-sm flex items-center gap-2 transition"
+                            >
+                                <i className="ph-bold ph-download-simple"></i> 下載名單
+                            </button>
+                            <button 
+                                onClick={() => {
+                                    if(confirm('確定要結束遊戲嗎？回到設定頁面將會清空目前的抽獎紀錄。')) {
+                                        setView('setup');
+                                    }
+                                }}
+                                className="bg-gray-200 hover:bg-gray-300 text-gray-700 px-5 py-2 rounded-lg font-bold text-sm transition flex items-center gap-2"
+                            >
+                                <i className="ph-bold ph-gear"></i> 重新設定
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 遊戲區域 (卡牌) */}
+                    <div className="flex-1 p-8 overflow-y-auto">
+                        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-8 gap-4 max-w-7xl mx-auto">
+                            {cards.map((card) => (
+                                <div 
+                                    key={card.uniqueId} 
+                                    className={`relative w-full aspect-[3/4] perspective-1000`}
+                                    onClick={() => handleCardClick(card)}
+                                >
+                                    <div className={`card-container w-full h-full relative transform-style-3d duration-500 ${card.isFlipped ? 'flipped' : ''}`}>
+                                        {/* 正面 (未翻開 - 卡背) */}
+                                        <div className="absolute w-full h-full bg-gradient-to-br from-red-500 to-red-700 rounded-xl border-4 border-yellow-400 shadow-lg backface-hidden flex items-center justify-center">
+                                            <span className="text-5xl drop-shadow-md">{cardBackStyle}</span>
+                                        </div>
+
+                                        {/* 背面 (翻開 - 獎品) */}
+                                        <div className="absolute w-full h-full bg-yellow-50 rounded-xl border-4 border-yellow-500 shadow-xl rotate-y-180 backface-hidden flex flex-col items-center justify-center p-2 text-center">
+                                            <div className="text-5xl mb-3 animate-bounce">{card.icon}</div>
+                                            <div className="font-bold text-red-900 leading-tight text-lg mb-2">{card.name}</div>
+                                            {/* 已抽中的學生標籤 */}
+                                            {card.winnerName && (
+                                                <div className="absolute bottom-2 inset-x-2 bg-red-100 text-red-800 text-xs py-1 rounded-md font-bold truncate px-1 border border-red-200">
+                                                    {card.winnerNum} {card.winnerName}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Modal 視窗 (得獎登錄) */}
+                    {showModal && currentCard && (
+                        <div className="fixed inset-0 bg-gray-900/60 flex items-center justify-center z-50 backdrop-blur-sm p-4">
+                            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl flex flex-col md:flex-row overflow-hidden transform transition-all scale-100 animate-fade-in-up border-4 border-red-500">
+                                
+                                {/* 左半部：獎品展示區 */}
+                                <div className="bg-gradient-to-b from-red-50 to-red-100 p-8 flex flex-col items-center justify-center md:w-2/5 border-b md:border-b-0 md:border-r border-red-200 relative overflow-hidden">
+                                    <div className="absolute inset-0 opacity-20 bg-[url('https://www.transparenttextures.com/patterns/stardust.png')]"></div>
+                                    <div className="text-8xl mb-6 relative z-10 animate-[bounce_2s_infinite]">{currentCard.icon}</div>
+                                    <h2 className="text-2xl font-black text-red-800 relative z-10">🎉 恭喜中獎！</h2>
+                                    <p className="text-3xl text-red-600 font-black mt-2 text-center relative z-10 drop-shadow-sm">{currentCard.name}</p>
+                                </div>
+                                
+                                {/* 右半部：學生選擇與表單 */}
+                                <div className="p-8 md:w-3/5 flex flex-col bg-white">
+                                    <h3 className="text-lg font-bold text-red-700 mb-4 flex items-center gap-2">
+                                        <i className="ph-fill ph-hand-pointing text-red-500"></i> 1. 快速點選學生
+                                    </h3>
+                                    
+                                    {students.length > 0 ? (
+                                        <div className="flex flex-col h-[200px]">
+                                            <div className="mb-3 relative">
+                                                <i className="ph-bold ph-magnifying-glass absolute left-3 top-3 text-gray-400"></i>
+                                                <input 
+                                                    type="text" 
+                                                    placeholder="搜尋座號或姓名..." 
+                                                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-400 outline-none"
+                                                    value={searchTerm}
+                                                    onChange={e => setSearchTerm(e.target.value)}
+                                                />
+                                            </div>
+                                            <div className="flex-1 overflow-y-auto pr-2 flex flex-wrap gap-2 content-start">
+                                                {availableStudents.map(student => (
+                                                    <button
+                                                        key={student.id}
+                                                        type="button"
+                                                        onClick={() => selectStudent(student)}
+                                                        className={`student-btn px-3 py-1.5 rounded-lg border text-sm font-bold flex gap-2 items-center
+                                                            ${(studentNum === student.num && studentName === student.name) 
+                                                                ? 'bg-red-500 text-white border-red-600 shadow-md' 
+                                                                : 'bg-white text-gray-600 border-gray-300 hover:border-red-400 hover:bg-red-50'
+                                                            }`}
+                                                    >
+                                                        <span className="bg-black/10 rounded px-1.5 text-xs">{student.num}</span>
+                                                        {student.name}
+                                                    </button>
+                                                ))}
+                                                {availableStudents.length === 0 && (
+                                                    <div className="text-gray-400 text-sm w-full text-center mt-4">沒有找到符合的學生</div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="h-[200px] flex items-center justify-center text-gray-400 bg-gray-50 rounded-xl border border-dashed border-gray-300 mb-4">
+                                            尚未匯入名單，請直接手動輸入
+                                        </div>
+                                    )}
+
+                                    <div className="border-t border-gray-100 my-4"></div>
+
+                                    <h3 className="text-lg font-bold text-red-700 mb-3 flex items-center gap-2">
+                                        <i className="ph-fill ph-keyboard text-red-500"></i> 2. 確認或手動輸入
+                                    </h3>
+                                    <form onSubmit={submitWinner} className="flex gap-3">
+                                        <input 
+                                            type="text" 
+                                            required
+                                            className="w-20 px-3 py-2 rounded-xl border border-gray-300 focus:ring-2 focus:ring-red-500 outline-none font-bold text-center"
+                                            placeholder="座號"
+                                            value={studentNum}
+                                            onChange={(e) => setStudentNum(e.target.value)}
+                                        />
+                                        <input 
+                                            type="text" 
+                                            required
+                                            className="flex-1 px-4 py-2 rounded-xl border border-gray-300 focus:ring-2 focus:ring-red-500 outline-none font-bold"
+                                            placeholder="請輸入或點選上方姓名"
+                                            value={studentName}
+                                            onChange={(e) => setStudentName(e.target.value)}
+                                        />
+                                        <button 
+                                            type="submit"
+                                            className="bg-red-600 hover:bg-red-700 text-white font-bold px-6 py-2 rounded-xl shadow-md transition transform active:scale-95 flex items-center gap-2"
+                                        >
+                                            <i className="ph-bold ph-check-circle text-xl"></i> 送出
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
